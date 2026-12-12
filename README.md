@@ -81,9 +81,10 @@ settings = MySettings()                      # aborts without EDUTAP_MY_SERVICE_
 topic = settings.topic(TOPIC_PASS_STATE)     # edutap.production.pass.state
 ```
 
-Reaching a broker that requires mTLS is the same three settings fields everywhere —
-`ca_file`, `cert_file`, `key_file`, plus `password` for an encrypted key — and one
-function that turns them into driver options:
+Reaching a broker over TLS is the same settings fields everywhere — `ca_file` for
+the authority the broker is checked against, `cert_file` and `key_file` for mTLS,
+plus `password` for an encrypted key — and one function that turns them into driver
+options:
 
 ```python
 from edutap.data_models.runtime import transport_options
@@ -92,8 +93,9 @@ AIOKafkaConsumer(topic, bootstrap_servers=..., **transport_options(settings))
 ```
 
 It returns `{}` when nothing is configured, which is the development case against a
-broker without TLS. Configuring only *some* of the three raises instead of falling
-back: against an SSL-only broker a silent fallback does not produce an unencrypted
+broker without TLS. `ca_file` alone gives TLS against a broker that asks no client for
+a certificate; the broker is still verified, hostname included. All three files give
+mTLS. Any other combination raises instead of falling back: against an SSL-only broker a silent fallback does not produce an unencrypted
 connection, it produces one that fails during the handshake — and that error names
 the broker rather than the secret nobody mounted.
 
