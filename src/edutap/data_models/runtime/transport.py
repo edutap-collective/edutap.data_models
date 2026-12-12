@@ -1,4 +1,4 @@
-"""How a client reaches the broker: in the clear, or with a certificate.
+"""How a client reaches the broker: in the clear, over TLS, or with a certificate.
 
 One place for it, and the reason is the same one that put the message contract in
 this package. Every eduTAP service that speaks to Kafka needs this, the settings
@@ -18,10 +18,14 @@ from typing import Any
 
 from ..settings import KafkaSettings
 
-#: The three files that have to arrive together, named as the settings field they
-#: come from -- an error that says ``key_file`` points at the variable a deployment
-#: sets, which ``keyfile`` or ``the private key`` would not.
+#: The three files of mTLS, named as the settings field they come from -- an error
+#: that says ``key_file`` points at the variable a deployment sets, which ``keyfile``
+#: or ``the private key`` would not.
 _REQUIRED = ("ca_file", "cert_file", "key_file")
+
+#: The one file of server-authenticated TLS: the broker proves itself, the client
+#: does not, because the broker asks for no certificate.
+_SERVER_AUTH_ONLY = ("ca_file",)
 
 
 def transport_options(settings: KafkaSettings) -> dict[str, Any]:
@@ -31,13 +35,17 @@ def transport_options(settings: KafkaSettings) -> dict[str, Any]:
 
         return {"bootstrap_servers": ..., **transport_options(settings)}
 
-    Empty when no certificate material is configured. That is the development case
-    against a broker without TLS, and the only case in which plaintext is a decision
-    rather than an accident.
+    Three configurations are complete:
+
+    * nothing -- the development case against a broker without TLS, and the only
+      case in which plaintext is a decision rather than an accident;
+    * ``ca_file`` alone -- TLS against a broker that asks no client for a
+      certificate. The broker is still verified, hostname included;
+    * all three files -- mTLS.
 
     Raises:
-        ValueError: if only *some* of the three files are configured, or one of them
-            is not on disk. Both are deployment errors, and both have to abort the
+        ValueError: for any other combination, or if a configured file is not on
+            disk. Both are deployment errors, and both have to abort the
             start rather than fall back. Against an SSL-only broker a fallback to
             plaintext does not produce an unencrypted connection, it produces one
             that fails during the handshake -- and that error names the broker, not
@@ -50,17 +58,17 @@ def transport_options(settings: KafkaSettings) -> dict[str, Any]:
     if not present:
         return {}
 
-    missing = [name for name in _REQUIRED if name not in present]
-    if missing:
-        raise ValueError(
-            "Kafka mTLS needs "
-            + ", ".join(_REQUIRED)
-            + " together. Configured: "
-            + ", ".join(sorted(present))
-            + "; missing: "
-            + ", ".join(missing)
-            + "."
-        )
+    if tuple(present) != _SERVER_AUTH_ONLY:
+        missing = [name for name in _REQUIRED if name not in present]
+        if missing:
+            raise ValueError(
+                "Kafka TLS needs ca_file alone, or ca_file, cert_file and key_file "
+                "together for mTLS. Configured: "
+                + ", ".join(sorted(present))
+                + "; missing: "
+                + ", ".join(missing)
+                + "."
+            )
 
     for name, path in present.items():
         _require_readable(name, path)
@@ -69,6 +77,9 @@ def transport_options(settings: KafkaSettings) -> dict[str, Any]:
         purpose=ssl.Purpose.SERVER_AUTH,
         cafile=str(present["ca_file"]),
     )
+    if tuple(present) == _SERVER_AUTH_ONLY:
+        return {"security_protocol": "SSL", "ssl_context": context}
+
     # `password=None` and `password=""` are not the same to OpenSSL: the empty string
     # is an empty password, and offering one for a key that carries no encryption is
     # rejected. The settings default is "" because a pydantic-settings field wants a
@@ -98,7 +109,7 @@ def _require_readable(name: str, path: Path) -> None:
     """Fail with the field name attached, before ``ssl`` fails without it."""
     if not path.is_file():
         raise ValueError(
-            f"Kafka mTLS: {name} is set to {path}, which is not a file. "
+            f"Kafka TLS: {name} is set to {path}, which is not a file. "
             "In a container this is usually a secret that was declared but not "
             "mounted, or mounted under a different name."
         )

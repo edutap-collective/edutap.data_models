@@ -36,8 +36,21 @@ def test_the_broker_certificate_is_verified(client_material):
     assert context.check_hostname is True
 
 
-@pytest.mark.parametrize("missing", ["ca_file", "cert_file", "key_file"])
-def test_a_partial_configuration_aborts_instead_of_falling_back(client_material, missing):
+@pytest.mark.parametrize(
+    ("configured", "missing"),
+    [
+        # mTLS with one of the three files left out
+        (("cert_file", "key_file"), "ca_file"),
+        (("ca_file", "key_file"), "cert_file"),
+        (("ca_file", "cert_file"), "key_file"),
+        # client material without the authority to check the broker against
+        (("cert_file",), "ca_file"),
+        (("key_file",), "ca_file"),
+    ],
+)
+def test_a_partial_configuration_aborts_instead_of_falling_back(
+    client_material, configured, missing
+):
     # The case this function exists for. Against an SSL-only broker a silent fallback
     # to plaintext does not produce "no encryption", it produces a connection that
     # fails during the handshake -- and the message names the broker rather than the
@@ -45,13 +58,34 @@ def test_a_partial_configuration_aborts_instead_of_falling_back(client_material,
     # like one.
     #
     # Parametrised rather than written once: an `all()` that forgets one of the three
-    # still passes a test that only ever removes the same one.
-    del client_material[missing]
+    # still passes a test that only ever removes the same one. `ca_file` on its own is
+    # not in the list: that is server-authenticated TLS, a complete configuration.
+    material = {name: client_material[name] for name in configured}
 
     with pytest.raises(ValueError) as excinfo:
-        transport_options(settings(**client_material))
+        transport_options(settings(**material))
 
     assert missing in str(excinfo.value)
+
+
+def test_the_authority_alone_produces_server_authenticated_tls(client_material):
+    # A broker that encrypts and proves itself but asks no client for a certificate.
+    # Demanding a client certificate here would make a deployment mount one the broker
+    # never requests -- a configuration that claims mTLS while none takes place.
+    options = transport_options(settings(ca_file=client_material["ca_file"]))
+
+    assert options["security_protocol"] == "SSL"
+    context = options["ssl_context"]
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname is True
+
+
+def test_the_authority_alone_has_to_be_on_disk(tmp_path):
+    with pytest.raises(ValueError) as excinfo:
+        transport_options(settings(ca_file=tmp_path / "absent-ca.pem"))
+
+    assert "absent-ca.pem" in str(excinfo.value)
+    assert "ca_file" in str(excinfo.value)
 
 
 def test_a_file_that_is_not_on_disk_is_reported_as_such(client_material, tmp_path):

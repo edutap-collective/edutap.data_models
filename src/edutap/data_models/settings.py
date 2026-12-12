@@ -68,7 +68,9 @@ class KafkaSettings(BaseSettings):
 
     #: Certificate authority the broker's certificate is checked against.
     #:
-    #: These three, and the password below, are the client half of mTLS. They are
+    #: On its own it gives TLS against a broker that asks no client for a
+    #: certificate. Together with the two below, and the password, it is the client
+    #: half of mTLS. They are
     #: paths rather than material because that is how an orchestrator delivers a
     #: secret -- a file, mounted read-only, never an environment variable. Under the
     #: shared ``EDUTAP_KAFKA_`` prefix the deployment therefore sets
@@ -76,8 +78,9 @@ class KafkaSettings(BaseSettings):
     #: every service.
     #:
     #: All three default to ``None`` together, which is the development case: a
-    #: broker without TLS, and nothing claimed. Setting *some* of them is a
-    #: deployment error -- see :func:`edutap.data_models.runtime.transport_options`.
+    #: broker without TLS, and nothing claimed. ``ca_file`` alone and all three are
+    #: the other two complete configurations; any other combination is a deployment
+    #: error -- see :func:`edutap.data_models.runtime.transport_options`.
     ca_file: Path | None = None
 
     #: This client's certificate. Its subject is the Kafka principal the broker
